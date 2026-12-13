@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATELIER · 提示词拼图工作台 (v6.3)</title>
+<!--
+  文档信息（遵循项目输出文档约束）
+  - 版本：v6.3
+  - 初版时间：2026-12-08 02:12:24（UTC+08:00，Asia/Shanghai）
+  - 最后更新时间：2026-12-09 01:09:37（UTC+08:00，Asia/Shanghai）
+  - 版本修改记录：
+    v6.0：全界面统一更名为「提示词拼图」；重绘零缝凹凸咬合 SVG 实体拼图；支持多选 Agent/项目共用标签、自定义 Agent 路径配置、项目视图叠加显示全局与 Agent 拼图。
+    v6.1：拖动时隐藏原位拼图、改用 1:1 真凹凸 SVG 占位槽、拦截拖后点击穿透。
+    v6.2：新增右栏与中栏滚动位置记忆、「整体显示」原地局部展开编辑、统一中栏与右栏顺排连续序号（01..N）。
+    v6.3（停用态与拖拽热区优化）：
+          1. 彻底清除晦涩的「拨开静音 / 脱榫 / 重新咬合」文案，统一改为直白易懂的「生效 / 停用（暂不写入）」胶囊按钮与操作文案；
+          2. 停用或暂停状态不再断开缝隙也不再缩小尺寸，全程保持 100% 原始宽度与 0.0px 严丝合缝凹凸咬合，仅通过低饱和灰化、标题删除线与「已停用 · 不写入」徽标清晰区分，彻底消除看起来像拼接错位断层的误解；
+          3. 将可拖拽热区扩展至整块拼图主体（除操作按钮外任意位置均可直接拖起），减少误触开关。
+-->
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="app-layout" id="app-layout">
+  <!-- 最左：三层导航树（全局唯一 → 可自定义 Agent 列表 → 我的项目 + 新建项目） -->
+  <aside class="sidebar" aria-label="三层结构导航">
+    <div class="sidebar-brand">
+      <h1>ATELIER</h1>
+      <span id="app-version">v6.3</span>
+    </div>
+    <div class="nav-scroll" id="nav-scroll"></div>
+    <div class="sidebar-foot">
+      <button type="button" class="btn btn-xs" id="btn-sound">声效 · 开</button>
+      <button type="button" class="btn btn-xs" id="btn-theme">墨色</button>
+    </div>
+  </aside>
+
+  <!-- 右侧主壳 -->
+  <div class="main-shell">
+    <header class="topbar">
+      <div class="context-head" id="context-head"></div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-xs" id="btn-draft-recover" hidden>恢复本页草稿</button>
+        <button type="button" class="btn btn-xs" id="btn-exit-service" hidden>退出</button>
+        <button type="button" class="btn" id="btn-toggle-lib" title="展开或收起提示词拼图库">拼图库</button>
+        <button type="button" class="btn" id="btn-model-patches" hidden>模型与补丁</button>
+        <button type="button" class="btn" id="btn-batch" hidden>
+          <span class="dirty-dot"></span>
+          <span id="batch-label">待同步</span>
+        </button>
+        <button type="button" class="btn" id="btn-snaps">快照 <span id="snap-num" style="font-family:var(--font-mono);"></span></button>
+        <div class="menu-wrap">
+          <button type="button" class="btn" id="btn-guard-menu">护栏演练</button>
+          <div class="menu-pop" id="guard-menu" hidden>
+            <button type="button" class="btn" data-sim="git-pull">模拟 git pull 更新原 AGENTS.md</button>
+            <button type="button" class="btn" data-sim="ext-conflict">模拟外部编辑造成写盘冲突</button>
+            <button type="button" class="btn" data-sim="bad-marker">模拟受控注释标记残缺</button>
+            <div class="menu-sep"></div>
+            <button type="button" class="btn" data-sim="reset">重置全部示例数据</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-stamp" id="btn-write" disabled>正在载入</button>
+      </div>
+      <div class="vernier-track" id="vernier-track" aria-hidden="true"></div>
+    </header>
+
+    <!-- 三栏核心工作台 -->
+    <main class="work-grid" id="work-grid">
+      <!-- 左二：提示词拼图库 -->
+      <section class="col col-lib" aria-label="提示词拼图库">
+        <div class="detach-zone" id="detach-zone">
+          <strong>松手从当前拼图拆下</strong>
+          <span>仅移出当前拼装，该提示词拼图原件保留在库中</span>
+        </div>
+        <div class="col-bar">
+          <span class="col-heading">提示词拼图库 <span class="num" id="lib-count"></span></span>
+          <div style="display:flex;gap:3px;">
+            <button type="button" class="btn btn-xs" id="btn-import-local" title="导入本机已有规则文件" hidden>导入</button>
+            <button type="button" class="btn btn-xs" id="btn-split" title="按 ## 二级标题把长 Markdown 拆成多块提示词拼图">拆解</button>
+            <button type="button" class="btn btn-xs btn-outline" id="btn-new-piece">+ 拼图</button>
+          </div>
+        </div>
+        <div class="lib-filter-bar">
+          <input type="text" class="lib-search" id="lib-search" placeholder="搜索名称、正文、Agent 或项目...">
+          <div class="layer-tabs" id="layer-tabs">
+            <button type="button" class="layer-tab active" data-layer="all">全部</button>
+            <button type="button" class="layer-tab" data-layer="global">全局</button>
+            <button type="button" class="layer-tab" data-layer="agent">Agent</button>
+            <button type="button" class="layer-tab" data-layer="project">项目</button>
+          </div>
+        </div>
+        <div class="lib-scroll" id="lib-list"></div>
+      </section>
+
+      <!-- 中栏：真正凹凸咬合的实体磁吸拼图板 -->
+      <section class="col col-puzzle" aria-label="磁吸拼图板">
+        <div class="col-bar">
+          <span class="col-heading">磁吸拼图板 <span class="num" id="board-count"></span></span>
+          <div style="display:flex;gap:4px;">
+            <button type="button" class="btn btn-xs" id="btn-pause">暂停注入</button>
+            <button type="button" class="btn btn-xs btn-outline" id="btn-add-priv">+ 私有拼图</button>
+          </div>
+        </div>
+
+        <div class="ruler-strip">
+          <div class="ruler-top">
+            <div id="ruler-left-slot">从上到下凹凸咬合 · 拖入吸合、拖出即删 · 点击看正文</div>
+            <div class="ruler-nums" id="ruler-bytes"></div>
+          </div>
+          <div class="ruler-bar" id="ruler-bar"></div>
+        </div>
+
+        <div class="puzzle-stage" id="puzzle-stage">
+          <div class="jigsaw-board" id="jigsaw-board"></div>
+        </div>
+      </section>
+
+      <!-- 右栏：当前拼图（含多选加入其他 Agent/项目）/ 整体显示 / 磁盘差异 -->
+      <section class="col col-detail" aria-label="内容阅读与编辑">
+        <div class="col-bar">
+          <div class="detail-tabs" id="detail-tabs">
+            <button type="button" class="detail-tab active" data-view="detail">当前拼图</button>
+            <button type="button" class="detail-tab" data-view="whole">整体显示</button>
+            <button type="button" class="detail-tab" data-view="diff">磁盘差异</button>
+          </div>
+          <div class="library-empty-actions">
+            <button type="button" class="btn btn-xs" id="btn-export" hidden>导出组合</button>
+            <button type="button" class="btn btn-xs" id="btn-copy">复制组合</button>
+          </div>
+        </div>
+        <div id="draft-bar" class="draft-bar" hidden>
+          <span id="draft-status" class="draft-status" role="status"></span>
+          <time id="draft-time" hidden></time>
+          <span class="draft-destination">ATELIER 工作区</span>
+          <button type="button" class="btn btn-xs" id="btn-save-now">保存草稿</button>
+        </div>
+        <div class="detail-scroll" id="detail-scroll"></div>
+      </section>
+    </main>
+
+    <footer class="foot-rule">
+      <span id="foot-left">RUST LOCAL ENGINE 127.0.0.1</span>
+      <span id="foot-guide">点选右栏 Agent/项目标签即可多端共用 · 从左栏拖入吸合、向板外拖出删除 · Ctrl+S 写盘</span>
+    </footer>
+  </div>
+</div>
+
+<!-- 弹窗 -->
+<div class="modal-veil" id="modal-veil" hidden>
+  <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-top">
+      <h3 id="modal-title">标题</h3>
+      <button type="button" class="btn" id="modal-x">关闭</button>
+    </div>
+    <div class="modal-main" id="modal-main"></div>
+    <div class="modal-bottom" id="modal-bottom"></div>
+  </div>
+</div>
+
+<div class="toast-bay" id="toast-bay"></div>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>

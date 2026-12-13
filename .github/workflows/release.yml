@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Package Windows x64 portable archive
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith("v")) { $env:GITHUB_REF_NAME } else { "v" + ((Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value) }
+          $dist = "dist"
+          $stage = Join-Path $dist "stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/atelier-prompt-manager.exe" (Join-Path $stage "ATELIER.exe")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+
+          $exeName = "ATELIER-$tag.exe"
+          $zipName = "ATELIER-$tag-windows-x64.zip"
+          Copy-Item "target/release/atelier-prompt-manager.exe" (Join-Path $dist $exeName)
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $dist $zipName) -Force
+
+          $hash = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $dist $zipName)).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -Encoding ascii -NoNewline (Join-Path $dist "$zipName.sha256")
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        id: pkg
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/ATELIER-*-windows-x64.zip
+            dist/ATELIER-*-windows-x64.zip.sha256
+            dist/ATELIER-*.exe
